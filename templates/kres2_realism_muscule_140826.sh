@@ -72,6 +72,8 @@ for i in {1..3}; do
 done
 
 apt-get install -y ffmpeg libgl1 libglx-mesa0 wget git
+# aria2 качает в 8 потоков; отдельной строкой, чтобы его сбой не отменил остальные пакеты (тогда останется wget)
+apt-get install -y aria2 || echo "   ⚠️ aria2 не установился — качаю через wget в один поток"
 
 # 3. ПОДГОТОВКА БИБЛИОТЕК PYTHON
 echo "💊 Обновление базовых библиотек..."
@@ -166,10 +168,10 @@ if [ "$NODES_PINNED_TOTAL" -gt 0 ]; then
     echo "📌 Версии нод из workflow: закреплено $((NODES_PINNED_TOTAL-NODES_UNPINNED)) из $NODES_PINNED_TOTAL"
 fi
 
-# 5. СКАЧИВАНИЕ МОДЕЛЕЙ (wget, докачка до полного файла)
+# 5. СКАЧИВАНИЕ МОДЕЛЕЙ (aria2 в 8 потоков или wget, докачка до полного файла)
 echo "⬇️ Скачивание моделей..."
 
-MODELS_TOTAL=12
+MODELS_TOTAL=13
 TOTAL_MODELS=0
 OK_MODELS=0
 FAILED_MODELS=()
@@ -212,7 +214,7 @@ download_model() {
         mkdir -p "$TARGET_DIR/$DIR_PART"
     fi
     
-    if [ ! -s "$TARGET_DIR/$FILENAME" ]; then
+    if [ ! -s "$TARGET_DIR/$FILENAME" ] || [ -f "$TARGET_DIR/$FILENAME.aria2" ]; then
         echo "   🚀 Загрузка $FILENAME..."
         
         MAX_ATTEMPTS=15
@@ -226,12 +228,18 @@ download_model() {
             fi
             DL_URL=$(resolve_final_url "$URL")
             [ -n "$DL_URL" ] || DL_URL="$URL"
+            AUTH=""
             if { [[ "$DL_URL" == *civitai.com* ]] || [[ "$DL_URL" == *civitai.red* ]]; } && [ -n "$CIVITAI_TOKEN" ]; then
-                wget --header="Authorization: Bearer $CIVITAI_TOKEN" --tries=3 --timeout=30 -c --show-progress "$DL_URL" -O "$TARGET_DIR/$FILENAME"
+                AUTH="Authorization: Bearer $CIVITAI_TOKEN"
             elif [[ "$DL_URL" == *huggingface.co* ]] && [ -n "$HF_TOKEN" ]; then
-                wget --header="Authorization: Bearer $HF_TOKEN" --tries=3 --timeout=30 -c --show-progress "$DL_URL" -O "$TARGET_DIR/$FILENAME"
+                AUTH="Authorization: Bearer $HF_TOKEN"
+            fi
+            if command -v aria2c >/dev/null 2>&1; then
+                aria2c -x8 -s8 -k8M -c --file-allocation=none --allow-overwrite=true --auto-file-renaming=false \
+                    --max-tries=3 --timeout=30 --console-log-level=warn --summary-interval=15 ${AUTH:+--header="$AUTH"} \
+                    -d "$(dirname "$TARGET_DIR/$FILENAME")" -o "$(basename "$FILENAME")" "$DL_URL"
             else
-                wget --tries=3 --timeout=30 -c --show-progress "$DL_URL" -O "$TARGET_DIR/$FILENAME"
+                wget ${AUTH:+--header="$AUTH"} --tries=3 --timeout=30 -c --show-progress "$DL_URL" -O "$TARGET_DIR/$FILENAME"
             fi
             WGET_EXIT=$?
             if [ "$WGET_EXIT" -eq 0 ] && [ -s "$TARGET_DIR/$FILENAME" ]; then
@@ -253,7 +261,7 @@ download_model() {
         echo "   ✅ $FILENAME уже существует и не пустой."
     fi
     
-    if [ -s "$TARGET_DIR/$FILENAME" ]; then
+    if [ -s "$TARGET_DIR/$FILENAME" ] && [ ! -f "$TARGET_DIR/$FILENAME.aria2" ]; then
         OK_MODELS=$((OK_MODELS+1))
     else
         echo "   ❌ НЕ СКАЧАЛОСЬ: $FILENAME" >&2
@@ -267,8 +275,9 @@ download_model 'https://civitai.red/api/download/models/3068874' 'Detailer-KREA2
 download_model 'https://civitai.red/api/download/models/3090634' 'Krea2-realism-V2.safetensors' "$MODELS_DIR/loras"
 download_model 'https://civitai.red/api/download/models/3107044' 'NB-Sora-Muscle_Krea2_weighted_noema_rank48_merged.safetensors' "$MODELS_DIR/loras"
 download_model 'https://civitai.red/api/download/models/3097834' 'skindetails_krea2_loraholic.safetensors' "$MODELS_DIR/loras"
-download_model 'https://civitai.red/api/download/models/3071726' 'BreastSlider-KREA2.safetensors' "$MODELS_DIR/loras"
-download_model 'https://civitai.red/api/download/models/3198230' 'snofs_krea_v1_3.safetensors' "$MODELS_DIR/loras"
+download_model 'https://civitai.red/api/download/models/3131773' 'breast_size_v2_krea2_loraholic.safetensors' "$MODELS_DIR/loras"
+download_model 'https://civitai.red/api/download/models/3446779' 'snofs_krea_v1_6.safetensors' "$MODELS_DIR/loras"
+download_model 'https://civitai.red/api/download/models/3400876' 'Hata4564_style_krea2_3400546_epoch_7.safetensors' "$MODELS_DIR/loras"
 download_model 'https://civitai.red/api/download/models/3109006' 'realism_engine_krea2_v3.1.safetensors' "$MODELS_DIR/loras"
 download_model 'https://civitai.red/api/download/models/3066073' 'real_3d_krea2_loraholic.safetensors' "$MODELS_DIR/loras"
 download_model 'https://huggingface.co/FacehugmanIII/4x_foolhardy_Remacri/resolve/main/4x_foolhardy_Remacri.pth' '4x_foolhardy_Remacri.pth' "$MODELS_DIR/upscale_models"
