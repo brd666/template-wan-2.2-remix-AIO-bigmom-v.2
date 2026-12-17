@@ -86,7 +86,7 @@ echo "🧩 ComfyUI-Manager: режим git — ставится обычной c
 mkdir -p "$NODES_DIR"
 cd "$NODES_DIR"
 
-NODES_TOTAL=14
+NODES_TOTAL=15
 NODES_DONE=0
 NODES_UNPINNED=0
 NODES_PINNED_TOTAL=10
@@ -97,6 +97,12 @@ install_node() {
     NODE_EXCLUDE=$4
     NODES_DONE=$((NODES_DONE+1))
     echo "🔧 [$NODES_DONE/$NODES_TOTAL] Нода: $DIR_NAME"
+    # Папка без своего .git: git внутри неё работал бы с репозиторием самого ComfyUI и сбросил бы его версию
+    if [ -d "$DIR_NAME" ] && [ ! -e "$DIR_NAME/.git" ]; then
+        echo "   📁 $DIR_NAME без git — откладываю в $DIR_NAME.old.disabled и ставлю из репозитория"
+        rm -rf "$DIR_NAME.old.disabled"
+        mv "$DIR_NAME" "$DIR_NAME.old.disabled"
+    fi
     if [ ! -d "$DIR_NAME" ]; then
         echo "⬇️ Клонирование $DIR_NAME..."
         git clone --depth 1 --progress $REPO_URL
@@ -157,6 +163,19 @@ install_node 'https://github.com/adieyal/comfyui-dynamicprompts' 'comfyui-dynami
 # Impact Pack: sam2 (git+https://github.com/facebookresearch/sam2) собирается из исходников целую вечность и нужен только
 # узлам SAM2, которых в воркфлоу нет; без него Impact Pack лишь пишет предупреждение при запуске.
 install_node 'https://github.com/ltdrdata/ComfyUI-Impact-Pack' 'ComfyUI-Impact-Pack' '5bed9d5545ef430406a5d6d7233e5c0a5e75051a' '^git\+https://github\.com/facebookresearch/sam2'
+# Своя нода «Фотосет: выбор». Списки при запуске ComfyUI сама копирует в wildcards/jock, существующие файлы не меняет.
+# Репозиторий приватный: в env инстанса Vast нужен GITHUB_TOKEN (fine-grained, только этот репозиторий, Contents: Read-only).
+# Токен передаётся через окружение и только на github.com/brd666/, на диск не пишется.
+if [ -n "${GITHUB_TOKEN:-}" ]; then
+    export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0='http.https://github.com/brd666/.extraheader'
+    export GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+    install_node 'https://github.com/brd666/photoshoot_picker' 'photoshoot_picker' ''
+    unset GIT_TERMINAL_PROMPT GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+    [ -f photoshoot_picker/__init__.py ] || echo "   ❌ photoshoot_picker не скачалась: проверь GITHUB_TOKEN (срок действия и доступ к репозиторию)" >&2
+else
+    NODES_DONE=$((NODES_DONE+1))
+    echo "⚠️ [$NODES_DONE/$NODES_TOTAL] photoshoot_picker пропущена: не задан GITHUB_TOKEN" >&2
+fi
 # Убраны из установки (не используются воркфлоу; верни строки, если они нужны другим воркфлоу):
 #  - jupo-ai/comfy-join-prompt: репозитория нет на GitHub; версия 1.3.9 из воркфлоу — это версия ComfyUI-KJNodes
 #    (узел JoinStrings), а KJNodes уже ставится выше.
